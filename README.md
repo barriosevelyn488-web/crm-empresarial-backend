@@ -34,9 +34,19 @@ flowchart TD
 
 ```text
 crm-empresarial-backend/
+├── .agents/
+│   ├── README.md                          # Catalogo de los 3 agentes especializados ROCAV
+│   └── skills/                            # Skills locales (decisiones, whatsapp-obsidian, docs)
 ├── .github/
 │   └── PULL_REQUEST_TEMPLATE.md           # Checklist oficial de los 9 pilares y DoD
 ├── docs/
+│   ├── readme.md                          # Indice central de documentacion viva
+│   ├── AI.content.md                      # Contexto maestro de dominio ROCAV para IA
+│   ├── architecture.md                    # Estructura N-Capas 3-Tier y fronteras
+│   ├── stack-tech.md                      # Lenguajes, versiones y librerias auditadas
+│   ├── security.md                        # Controles OWASP Top 10, sesiones y RBAC
+│   ├── desicion.md                        # Justificacion de decisiones y descartes
+│   ├── task.md                            # Modulo actual, pruebas, Git/Obsidian y PDF
 │   ├── adr/
 │   │   ├── ADR-001-arquitectura-cliente-servidor-n-capas.md
 │   │   ├── ADR-002-ingesta-omnicanal-asincrona.md
