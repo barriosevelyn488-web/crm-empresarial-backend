@@ -1,6 +1,6 @@
 // ==============================================================================
-// CRM Comercial Empresarial - Esquema Relacional Base (Prisma ORM v6)
-// Motor: PostgreSQL 16 | Zona horaria operativa: America/Guatemala
+// Sistema Integral de Gestion Comercial ROCAV - Esquema Relacional (Prisma v6)
+// Motor: PostgreSQL 16 | Moneda: GTQ Decimal(12,2) | Zona: America/Guatemala
 // ==============================================================================
 
 generator client {
@@ -13,12 +13,547 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
-/// Registro base de metadatos operativos del sistema (habilita generacion tipada
-/// de PrismaClient en el arranque fundacional D1-1 antes de migrar entidades CRM).
+// ==============================================================================
+// ENUMS DEL DOMINIO COMERCIAL ROCAV
+// ==============================================================================
+
+enum UserRole {
+  ADMIN
+  VENDEDOR
+}
+
+enum LeadOrigin {
+  CSV
+  EXCEL
+  GOOGLE_SHEETS
+  BOT
+  MANUAL
+  WHATSAPP
+}
+
+enum LeadStage {
+  NUEVO
+  CONTACTADO
+  NEGOCIACION
+  CERRADO_GANADO
+  CERRADO_PERDIDO
+}
+
+enum LeadActivityType {
+  LEAD_CREATED
+  BOT_INGESTED
+  SHEETS_SYNCED
+  EXCEL_IMPORTED
+  CSV_IMPORTED
+  LEAD_MERGED
+  STAGE_CHANGED
+  STAGE_REVERTED_FROM_WON
+  INLINE_FIELD_UPDATED
+  NOTE_UPDATED
+  FIRST_RESPONSE_RECORDED
+  REASSIGNED_MANUAL
+  REASSIGNED_SELLER_DEACTIVATION
+  WHATSAPP_INBOUND
+  WHATSAPP_OUTBOUND
+}
+
+enum ImportSourceChannel {
+  CSV
+  EXCEL
+  GOOGLE_SHEETS
+  BOT
+}
+
+enum ImportAssignmentMode {
+  ROUND_ROBIN
+  BULK_USER
+  FILE_COLUMN
+  UNASSIGNED_POOL
+}
+
+enum ImportConflictStrategy {
+  MERGE_EMPTY_FIELDS
+  SKIP_DUPLICATE
+}
+
+enum ImportBatchStatus {
+  PENDING_REVIEW
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ImportRowResolution {
+  PENDING
+  CREATED
+  MERGED
+  DISCARDED
+  INVALID
+}
+
+enum IntegrationChannel {
+  BOT
+  GOOGLE_SHEETS
+}
+
+enum WaDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum WaProvider {
+  CLOUD
+  SANDBOX
+}
+
+enum WaMessageStatus {
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+enum GoalPeriodType {
+  SEMANAL
+  MENSUAL
+}
+
+enum SemaforoEstado {
+  VERDE
+  AMARILLO
+  ROJO
+}
+
+enum AchievementCode {
+  PRIMER_CIERRE
+  META_DIARIA_100
+  RACHA_5_VERDE
+  RESPUESTA_RAPIDA
+  TOP_SEMANAL
+}
+
+enum NotificationType {
+  LEAD_ASIGNADO
+  META_ACTUALIZADA
+  LOGRO_DESBLOQUEADO
+  MENSAJE_WHATSAPP_RECIBIDO
+}
+
+// ==============================================================================
+// 0. METADATOS OPERATIVOS DEL SISTEMA
+// ==============================================================================
+
 model SystemMetadata {
   key       String   @id @db.VarChar(100)
   value     String   @db.Text
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("system_metadata")
+}
+
+// ==============================================================================
+// 1. EQUIPOS COMERCIALES, USUARIOS, TOKENS E INTEGRACIONES
+// ==============================================================================
+
+model Team {
+  id          String   @id @default(uuid()) @db.Uuid
+  nombre      String   @db.VarChar(120)
+  codigo      String   @unique(map: "uq_teams_codigo") @db.VarChar(40)
+  descripcion String?  @db.VarChar(300)
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  members User[] @relation("TeamMembers")
+
+  @@index([isActive, nombre], map: "idx_teams_active_nombre")
+  @@map("teams")
+}
+
+model User {
+  id               String    @id @default(uuid()) @db.Uuid
+  nombre           String    @db.VarChar(120)
+  correo           String    @unique(map: "uq_users_correo") @db.VarChar(160)
+  telefonoE164     String?   @map("telefono_e164") @db.VarChar(20)
+  passwordHash     String    @map("password_hash") @db.VarChar(255)
+  rol              UserRole  @default(VENDEDOR)
+  teamId           String?   @map("team_id") @db.Uuid
+  isActive         Boolean   @default(true) @map("is_active")
+  tokenVersion     Int       @default(0) @map("token_version")
+  failedLoginCount Int       @default(0) @map("failed_login_count")
+  lockedUntil      DateTime? @map("locked_until") @db.Timestamptz(6)
+  rrOrden          Int       @default(0) @map("rr_orden")
+  lastAssignedAt   DateTime? @map("last_assigned_at") @db.Timestamptz(6)
+  deactivatedAt    DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  team                    Team?               @relation("TeamMembers", fields: [teamId], references: [id], onDelete: SetNull)
+  refreshTokens           RefreshToken[]      @relation("UserRefreshTokens")
+  integrationKeysCreated  IntegrationKey[]    @relation("IntegrationKeyCreator")
+  integrationKeysTargeted IntegrationKey[]    @relation("IntegrationKeyTargetSeller")
+  leads                   Lead[]              @relation("SellerLeads")
+  activitiesPerformed     LeadActivity[]      @relation("ActivityActor")
+  importBatchesUploaded   ImportBatch[]       @relation("BatchUploadedBy")
+  importBatchesBulkTarget ImportBatch[]       @relation("BatchBulkTarget")
+  importBatchesCursorPre  ImportBatch[]       @relation("BatchCursorBefore")
+  importBatchesCursorPost ImportBatch[]       @relation("BatchCursorAfter")
+  importConflictsAssigned ImportConflict[]    @relation("ConflictAssignedSeller")
+  roundRobinCursors       RoundRobinCursor[]  @relation("RoundRobinLastSeller")
+  quickRepliesCreated     QuickReply[]        @relation("QuickReplyCreator")
+  whatsappMessages        WhatsappMessage[]   @relation("WaMessageSeller")
+  salesGoals              SalesGoal[]         @relation("SellerGoals")
+  salesGoalsAssigned      SalesGoal[]         @relation("GoalAssignedBy")
+  dailyGoalSnapshots      DailyGoalSnapshot[] @relation("SellerDailySnapshots")
+  achievements            UserAchievement[]   @relation("SellerAchievements")
+  notifications           Notification[]      @relation("UserNotifications")
+
+  @@index([rol, isActive, rrOrden, id], map: "idx_users_active_rr_ring")
+  @@index([teamId, isActive], map: "idx_users_team_active")
+  @@map("users")
+}
+
+model RefreshToken {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  familyId        String    @map("family_id") @db.Uuid
+  tokenHashSha256 String    @unique(map: "uq_refresh_tokens_hash") @map("token_hash_sha256") @db.VarChar(64)
+  replacedByHash  String?   @map("replaced_by_hash") @db.VarChar(64)
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+  ipAddress       String?   @map("ip_address") @db.VarChar(64)
+  userAgent       String?   @map("user_agent") @db.VarChar(300)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation("UserRefreshTokens", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt], map: "idx_refresh_tokens_user_active")
+  @@index([familyId], map: "idx_refresh_tokens_family")
+  @@map("refresh_tokens")
+}
+
+model IntegrationKey {
+  id               String               @id @default(uuid()) @db.Uuid
+  nombre           String               @db.VarChar(120)
+  canal            IntegrationChannel
+  keyPrefix        String               @map("key_prefix") @db.VarChar(24)
+  keyHashSha256    String               @unique(map: "uq_integration_keys_hash") @map("key_hash_sha256") @db.VarChar(64)
+  assignmentMode   ImportAssignmentMode @default(ROUND_ROBIN) @map("assignment_mode")
+  targetVendedorId String?              @map("target_vendedor_id") @db.Uuid
+  isActive         Boolean              @default(true) @map("is_active")
+  lastUsedAt       DateTime?            @map("last_used_at") @db.Timestamptz(6)
+  createdById      String               @map("created_by_id") @db.Uuid
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  createdBy      User          @relation("IntegrationKeyCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  targetVendedor User?         @relation("IntegrationKeyTargetSeller", fields: [targetVendedorId], references: [id], onDelete: SetNull)
+  importBatches  ImportBatch[] @relation("BatchIntegrationKey")
+
+  @@index([canal, isActive], map: "idx_integration_keys_canal_active")
+  @@map("integration_keys")
+}
+
+model RoundRobinCursor {
+  key              String   @id @default("DEFAULT") @db.VarChar(40)
+  lastVendedorId   String?  @map("last_vendedor_id") @db.Uuid
+  totalAssignments BigInt   @default(0) @map("total_assignments")
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  lastVendedor User? @relation("RoundRobinLastSeller", fields: [lastVendedorId], references: [id], onDelete: SetNull)
+
+  @@map("round_robin_cursors")
+}
+
+// ==============================================================================
+// 2. LEADS Y BITACORA INMUTABLE APPEND-ONLY (GTQ / +502)
+// ==============================================================================
+
+model Lead {
+  id                 String     @id @default(uuid()) @db.Uuid
+  nombre             String     @db.VarChar(150)
+  empresa            String?    @db.VarChar(150)
+  telefonoE164       String     @unique(map: "uq_leads_telefono_e164") @map("telefono_e164") @db.VarChar(20)
+  correo             String?    @db.VarChar(160)
+  origen             LeadOrigin @default(MANUAL)
+  etapa              LeadStage  @default(NUEVO)
+  montoEstimadoQ     Decimal    @default(0.00) @map("monto_estimado_q") @db.Decimal(12, 2)
+  montoFinalQ        Decimal?   @map("monto_final_q") @db.Decimal(12, 2)
+  motivoPerdida      String?    @map("motivo_perdida") @db.VarChar(500)
+  notaRapida         String?    @map("nota_rapida") @db.Text
+  proximoSeguimiento DateTime?  @map("proximo_seguimiento") @db.Timestamptz(6)
+  asignadoAt         DateTime?  @map("asignado_at") @db.Timestamptz(6)
+  primeraRespuestaAt DateTime?  @map("primera_respuesta_at") @db.Timestamptz(6)
+  cerradoGanadoAt    DateTime?  @map("cerrado_ganado_at") @db.Timestamptz(6)
+  cerradoPerdidoAt   DateTime?  @map("cerrado_perdido_at") @db.Timestamptz(6)
+  waWindowExpiresAt  DateTime?  @map("wa_window_expires_at") @db.Timestamptz(6)
+  kanbanOrden        Decimal    @default(1000.000000) @map("kanban_orden") @db.Decimal(18, 6)
+  vendedorId         String?    @map("vendedor_id") @db.Uuid
+  csvBatchId         String?    @map("csv_batch_id") @db.Uuid
+  externalRef        String?    @map("external_ref") @db.VarChar(120)
+  version            Int        @default(1)
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  vendedor         User?               @relation("SellerLeads", fields: [vendedorId], references: [id], onDelete: Restrict)
+  csvBatch         ImportBatch?        @relation("BatchCreatedLeads", fields: [csvBatchId], references: [id], onDelete: SetNull)
+  activities       LeadActivity[]
+  whatsappMessages WhatsappMessage[]
+  importConflicts  ImportConflict[]    @relation("ConflictExistingLead")
+  notifications    Notification[]
+  achievementsWon  UserAchievement[]   @relation("AchievementTriggerLead")
+
+  @@index([vendedorId, etapa, kanbanOrden(sort: Asc)], map: "idx_leads_vendedor_kanban")
+  @@index([vendedorId, etapa, createdAt(sort: Desc)], map: "idx_leads_vendedor_etapa_created")
+  @@index([vendedorId, proximoSeguimiento(sort: Asc)], map: "idx_leads_vendedor_seguimiento")
+  @@index([etapa, cerradoGanadoAt(sort: Desc), vendedorId], map: "idx_leads_ganados_rango")
+  @@map("leads")
+}
+
+model LeadActivity {
+  id          String           @id @default(uuid()) @db.Uuid
+  leadId      String           @map("lead_id") @db.Uuid
+  actorUserId String?          @map("actor_user_id") @db.Uuid
+  tipo        LeadActivityType
+  fromEtapa   LeadStage?       @map("from_etapa")
+  toEtapa     LeadStage?       @map("to_etapa")
+  descripcion String           @db.VarChar(500)
+  payloadJson Json             @default("{}") @map("payload_json") @db.JsonB
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lead      Lead  @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  actorUser User? @relation("ActivityActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt(sort: Desc)], map: "idx_lead_activities_timeline")
+  @@index([actorUserId, tipo, createdAt(sort: Desc)], map: "idx_lead_activities_actor_tipo")
+  @@map("lead_activities")
+}
+
+// ==============================================================================
+// 3. LOTES DE INGESTA OMNICANAL (CSV / EXCEL / SHEETS / BOT) Y CONFLICTOS
+// ==============================================================================
+
+model ImportBatch {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  uploadedById         String?                @map("uploaded_by_id") @db.Uuid
+  integrationKeyId     String?                @map("integration_key_id") @db.Uuid
+  sourceChannel        ImportSourceChannel    @default(CSV) @map("source_channel")
+  filename             String                 @db.VarChar(255)
+  fileChecksumSha256   String                 @map("file_checksum_sha256") @db.VarChar(64)
+  idempotencyKey       String?                @unique(map: "uq_import_batches_idempotency") @map("idempotency_key") @db.VarChar(128)
+  assignmentMode       ImportAssignmentMode   @map("assignment_mode")
+  bulkTargetVendedorId String?                @map("bulk_target_vendedor_id") @db.Uuid
+  fallbackToUnassigned Boolean                @default(false) @map("fallback_to_unassigned")
+  conflictStrategy     ImportConflictStrategy @default(MERGE_EMPTY_FIELDS) @map("conflict_strategy")
+  status               ImportBatchStatus      @default(PENDING_REVIEW)
+  totalRows            Int                    @default(0) @map("total_rows")
+  createdCount         Int                    @default(0) @map("created_count")
+  mergedCount          Int                    @default(0) @map("merged_count")
+  discardedCount       Int                    @default(0) @map("discarded_count")
+  invalidCount         Int                    @default(0) @map("invalid_count")
+  rrCursorBeforeId     String?                @map("rr_cursor_before_id") @db.Uuid
+  rrCursorAfterId      String?                @map("rr_cursor_after_id") @db.Uuid
+  previewPayloadJson   Json?                  @map("preview_payload_json") @db.JsonB
+  errorSummary         Json?                  @map("error_summary") @db.JsonB
+  createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt          DateTime?              @map("completed_at") @db.Timestamptz(6)
+
+  uploadedBy         User?            @relation("BatchUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  integrationKey     IntegrationKey?  @relation("BatchIntegrationKey", fields: [integrationKeyId], references: [id], onDelete: SetNull)
+  bulkTargetVendedor User?            @relation("BatchBulkTarget", fields: [bulkTargetVendedorId], references: [id], onDelete: SetNull)
+  rrCursorBefore     User?            @relation("BatchCursorBefore", fields: [rrCursorBeforeId], references: [id], onDelete: SetNull)
+  rrCursorAfter      User?            @relation("BatchCursorAfter", fields: [rrCursorAfterId], references: [id], onDelete: SetNull)
+  createdLeads       Lead[]           @relation("BatchCreatedLeads")
+  conflicts          ImportConflict[]
+
+  @@index([sourceChannel, createdAt(sort: Desc)], map: "idx_import_batches_channel_date")
+  @@index([uploadedById, createdAt(sort: Desc)], map: "idx_import_batches_admin_date")
+  @@index([fileChecksumSha256], map: "idx_import_batches_checksum")
+  @@map("csv_import_batches")
+}
+
+model ImportConflict {
+  id                 String              @id @default(uuid()) @db.Uuid
+  batchId            String              @map("batch_id") @db.Uuid
+  rowNumber          Int                 @map("row_number")
+  rawTelefono        String?             @map("raw_telefono") @db.VarChar(50)
+  telefonoE164       String?             @map("telefono_e164") @db.VarChar(20)
+  existingLeadId     String?             @map("existing_lead_id") @db.Uuid
+  assignedVendedorId String?             @map("assigned_vendedor_id") @db.Uuid
+  resolution         ImportRowResolution @default(PENDING)
+  validationError    String?             @map("validation_error") @db.VarChar(300)
+  rawRowJson         Json                @map("raw_row_json") @db.JsonB
+  diffAppliedJson    Json?               @map("diff_applied_json") @db.JsonB
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  batch            ImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  existingLead     Lead?       @relation("ConflictExistingLead", fields: [existingLeadId], references: [id], onDelete: SetNull)
+  assignedVendedor User?       @relation("ConflictAssignedSeller", fields: [assignedVendedorId], references: [id], onDelete: SetNull)
+
+  @@index([batchId, resolution, rowNumber], map: "idx_import_conflicts_batch_res")
+  @@map("csv_import_conflicts")
+}
+
+// ==============================================================================
+// 4. MENSAJERIA WHATSAPP (CLOUD / SANDBOX) Y RESPUESTAS RAPIDAS
+// ==============================================================================
+
+model QuickReply {
+  id              String   @id @default(uuid()) @db.Uuid
+  titulo          String   @db.VarChar(100)
+  atajo           String   @unique(map: "uq_quick_replies_atajo") @db.VarChar(40)
+  cuerpo          String   @db.Text
+  variablesUsadas String[] @map("variables_usadas")
+  categoria       String?  @db.VarChar(60)
+  isActive        Boolean  @default(true) @map("is_active")
+  createdById     String   @map("created_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  createdBy        User              @relation("QuickReplyCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  whatsappMessages WhatsappMessage[]
+
+  @@index([isActive, categoria], map: "idx_quick_replies_active")
+  @@map("quick_replies")
+}
+
+model WhatsappMessage {
+  id                String          @id @default(uuid()) @db.Uuid
+  leadId            String          @map("lead_id") @db.Uuid
+  vendedorId        String?         @map("vendedor_id") @db.Uuid
+  quickReplyId      String?         @map("quick_reply_id") @db.Uuid
+  direction         WaDirection
+  provider          WaProvider      @default(SANDBOX)
+  waMessageId       String          @unique(map: "uq_wa_messages_wa_id") @map("wa_message_id") @db.VarChar(160)
+  status            WaMessageStatus @default(SENT)
+  isWithin24hWindow Boolean         @default(true) @map("is_within_24h_window")
+  windowExpiresAt   DateTime?       @map("window_expires_at") @db.Timestamptz(6)
+  body              String          @db.Text
+  errorCode         String?         @map("error_code") @db.VarChar(50)
+  errorDetail       String?         @map("error_detail") @db.VarChar(300)
+  sentAt            DateTime        @default(now()) @map("sent_at") @db.Timestamptz(6)
+  deliveredAt       DateTime?       @map("delivered_at") @db.Timestamptz(6)
+  readAt            DateTime?       @map("read_at") @db.Timestamptz(6)
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lead       Lead        @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  vendedor   User?       @relation("WaMessageSeller", fields: [vendedorId], references: [id], onDelete: SetNull)
+  quickReply QuickReply? @relation(fields: [quickReplyId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, sentAt(sort: Desc)], map: "idx_wa_messages_lead_thread")
+  @@index([leadId, direction, windowExpiresAt(sort: Desc)], map: "idx_wa_messages_24h_window")
+  @@map("whatsapp_messages")
+}
+
+// ==============================================================================
+// 5. METAS COMERCIALES Y SNAPSHOTS DIARIOS DEL SEMAFORO (5 O 6 DIAS HABILES)
+// ==============================================================================
+
+model SalesGoal {
+  id                         String         @id @default(uuid()) @db.Uuid
+  vendedorId                 String         @map("vendedor_id") @db.Uuid
+  periodoTipo                GoalPeriodType @map("periodo_tipo")
+  fechaInicio                DateTime       @map("fecha_inicio") @db.Date
+  fechaFin                   DateTime       @map("fecha_fin") @db.Date
+  metaCierres                Int            @map("meta_cierres")
+  metaMontoQ                 Decimal        @map("meta_monto_q") @db.Decimal(12, 2)
+  metaLeadsContactadosDiaria Int            @map("meta_leads_contactados_diaria")
+  diasHabilesSemana          Int            @default(5) @map("dias_habiles_semana")
+  assignedById               String         @map("assigned_by_id") @db.Uuid
+  isActive                   Boolean        @default(true) @map("is_active")
+  createdAt                  DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  vendedor   User                @relation("SellerGoals", fields: [vendedorId], references: [id], onDelete: Restrict)
+  assignedBy User                @relation("GoalAssignedBy", fields: [assignedById], references: [id], onDelete: Restrict)
+  snapshots  DailyGoalSnapshot[]
+
+  @@unique([vendedorId, periodoTipo, fechaInicio], map: "uq_sales_goals_vendedor_periodo")
+  @@index([vendedorId, isActive, fechaInicio, fechaFin], map: "idx_sales_goals_lookup")
+  @@map("sales_goals")
+}
+
+model DailyGoalSnapshot {
+  id                     String         @id @default(uuid()) @db.Uuid
+  vendedorId             String         @map("vendedor_id") @db.Uuid
+  salesGoalId            String         @map("sales_goal_id") @db.Uuid
+  fechaGt                DateTime       @map("fecha_gt") @db.Date
+  esDiaHabil             Boolean        @default(true) @map("es_dia_habil")
+  metaContactadosDia     Int            @map("meta_contactados_dia")
+  metaCierresDia         Decimal        @default(0.00) @map("meta_cierres_dia") @db.Decimal(8, 2)
+  metaMontoDiarioQ       Decimal        @map("meta_monto_diario_q") @db.Decimal(12, 2)
+  logroContactadosDia    Int            @default(0) @map("logro_contactados_dia")
+  logroCierresDia        Int            @default(0) @map("logro_cierres_dia")
+  logroMontoDiaQ         Decimal        @default(0.00) @map("logro_monto_dia_q") @db.Decimal(12, 2)
+  porcentajeCumplimiento Decimal        @default(0.00) @map("porcentaje_cumplimiento") @db.Decimal(6, 2)
+  semaforo               SemaforoEstado @default(ROJO)
+  rachaVerdeActual       Int            @default(0) @map("racha_verde_actual")
+  rachaRojaActual        Int            @default(0) @map("racha_roja_actual")
+  isClosed               Boolean        @default(false) @map("is_closed")
+  updatedAt              DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  vendedor  User      @relation("SellerDailySnapshots", fields: [vendedorId], references: [id], onDelete: Restrict)
+  salesGoal SalesGoal @relation(fields: [salesGoalId], references: [id], onDelete: Restrict)
+
+  @@unique([vendedorId, fechaGt], map: "uq_daily_snapshot_vendedor_fecha")
+  @@index([vendedorId, esDiaHabil, fechaGt(sort: Desc)], map: "idx_snapshots_streak_eval")
+  @@map("daily_goal_snapshots")
+}
+
+// ==============================================================================
+// 6. GAMIFICACION DETERMINISTA (5 INSIGNIAS SVG) Y NOTIFICACIONES (4 EVENTOS)
+// ==============================================================================
+
+model Achievement {
+  id          String          @id @default(uuid()) @db.Uuid
+  codigo      AchievementCode @unique(map: "uq_achievements_codigo")
+  nombre      String          @db.VarChar(100)
+  descripcion String          @db.VarChar(300)
+  reglaJson   Json            @default("{}") @map("regla_json") @db.JsonB
+  orden       Int             @default(0)
+  isActive    Boolean         @default(true) @map("is_active")
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  unlockedBy UserAchievement[]
+
+  @@map("achievements")
+}
+
+model UserAchievement {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  achievementId String   @map("achievement_id") @db.Uuid
+  scopeKey      String   @default("LIFETIME") @map("scope_key") @db.VarChar(40)
+  triggerLeadId String?  @map("trigger_lead_id") @db.Uuid
+  evidenciaJson Json     @default("{}") @map("evidencia_json") @db.JsonB
+  unlockedAt    DateTime @default(now()) @map("unlocked_at") @db.Timestamptz(6)
+
+  user        User        @relation("SellerAchievements", fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Restrict)
+  triggerLead Lead?       @relation("AchievementTriggerLead", fields: [triggerLeadId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, achievementId, scopeKey], map: "uq_user_achievement_scope")
+  @@index([userId, unlockedAt(sort: Desc)], map: "idx_user_achievements_profile")
+  @@map("user_achievements")
+}
+
+model Notification {
+  id           String           @id @default(uuid()) @db.Uuid
+  userId       String           @map("user_id") @db.Uuid
+  tipo         NotificationType
+  titulo       String           @db.VarChar(140)
+  mensaje      String           @db.VarChar(500)
+  leida        Boolean          @default(false)
+  leidaAt      DateTime?        @map("leida_at") @db.Timestamptz(6)
+  leadId       String?          @map("lead_id") @db.Uuid
+  dedupeKey    String?          @unique(map: "uq_notifications_dedupe_key") @map("dedupe_key") @db.VarChar(160)
+  metadataJson Json?            @map("metadata_json") @db.JsonB
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User  @relation("UserNotifications", fields: [userId], references: [id], onDelete: Cascade)
+  lead Lead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([userId, leida, createdAt(sort: Desc)], map: "idx_notifications_inbox")
+  @@map("notifications")
 }
